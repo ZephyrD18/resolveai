@@ -175,6 +175,7 @@ app/
 └── globals.css                  # Design tokens, components, and layouts
 db/                              # Drizzle schema and D1 queries
 github-pages/                    # Static demo HTML and React entry point
+lib/analysis.ts                  # Shared schema and deterministic classifier
 worker/                          # Cloudflare Worker entry point
 .github/workflows/
 └── deploy-pages.yml             # Pages build and deployment

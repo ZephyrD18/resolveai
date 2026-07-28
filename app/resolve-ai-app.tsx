@@ -1,114 +1,25 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import {
+  deterministicAnalysis,
+  type Analysis,
+  type Priority,
+} from "../lib/analysis";
 
 type ThemeId = "signal" | "cobalt" | "ink";
 type ViewId = "queue" | "knowledge" | "analytics" | "settings";
-type Priority = "P1" | "P2" | "P3";
 
-type Ticket = {
+type Ticket = Analysis & {
   id: string;
   title: string;
   company: string;
-  priority: Priority;
-  category: string;
-  confidence: number;
   description: string;
-  impact: string;
   age: string;
   status: "Open" | "In progress" | "Resolved";
-  sourceId: string;
-  sourceTitle: string;
-  sentiment: "Frustrated" | "Concerned" | "Neutral";
-  steps: string[];
 };
 
-type AnalysisFields = Pick<
-  Ticket,
-  | "priority"
-  | "category"
-  | "confidence"
-  | "impact"
-  | "sourceId"
-  | "sourceTitle"
-  | "sentiment"
-  | "steps"
->;
-
 const DEMO_TICKETS_KEY = "resolveai-demo-tickets";
-
-function deterministicAnalysis(
-  ticket: Pick<Ticket, "title" | "description">,
-): AnalysisFields {
-  const text = `${ticket.title} ${ticket.description}`.toLowerCase();
-  const identity = /login|sign.?in|sso|mfa|password|auth/.test(text);
-  const billing = /bill|invoice|payment|card/.test(text);
-  const integration = /api|webhook|integration|429/.test(text);
-  const outage =
-    /outage|all users|everyone|production down|security|breach|blocked/.test(
-      text,
-    );
-  const urgent = outage || /cannot|unable|failed|error|down/.test(text);
-
-  const category = identity
-    ? "Identity & Access"
-    : billing
-      ? "Billing"
-      : integration
-        ? "Integrations"
-        : "General Support";
-  const source = identity
-    ? ["KB-104", "Reset federated session"]
-    : billing
-      ? ["KB-218", "Restore billing admin claims"]
-      : integration
-        ? ["KB-144", "Backoff policy for webhook consumers"]
-        : ["KB-001", "Initial incident assessment"];
-
-  return {
-    priority: outage ? "P1" : urgent ? "P2" : "P3",
-    category,
-    confidence: identity || billing || integration ? 92 : 83,
-    impact: outage
-      ? "High-impact issue affecting multiple users"
-      : urgent
-        ? "Business workflow is blocked or degraded"
-        : "Limited impact; monitor while investigating",
-    sourceId: source[0],
-    sourceTitle: source[1],
-    sentiment: /frustrat|angry|unacceptable|again/.test(text)
-      ? "Frustrated"
-      : urgent
-        ? "Concerned"
-        : "Neutral",
-    steps: identity
-      ? [
-          "Confirm the affected identity scope and verify provider health.",
-          "Revoke stale sessions for one pilot user.",
-          "Test a clean sign-in and validate required claims.",
-          "Apply the verified recovery to the remaining affected users.",
-        ]
-      : billing
-        ? [
-            "Verify the requester’s billing role and organization membership.",
-            "Refresh account claims and retry in a clean session.",
-            "Confirm invoice access and record the authorization result.",
-          ]
-        : integration
-          ? [
-              "Capture the failing response, request ID, and current rate.",
-              "Apply exponential backoff with jitter.",
-              "Replay failed events after the destination recovers.",
-              "Monitor delivery success for 30 minutes.",
-            ]
-          : [
-              "Confirm scope and reproduce the reported symptom.",
-              "Review recent changes and relevant system health.",
-              "Apply the lowest-risk validated remediation.",
-              "Confirm recovery with the requester.",
-            ],
-  };
-}
 
 const seedTickets: Ticket[] = [
   {
@@ -261,6 +172,24 @@ function initialTickets(demoMode: boolean): Ticket[] {
   }
 }
 
+async function apiRequest<T>(
+  path: string,
+  method: "GET" | "POST" | "PATCH" = "GET",
+  body?: unknown,
+): Promise<T> {
+  const response = await fetch(path, {
+    method,
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+
+  if (!response.ok) {
+    throw new Error(`${method} ${path} returned ${response.status}`);
+  }
+
+  return response.json() as Promise<T>;
+}
+
 const knowledgeArticles = [
   { id: "KB-104", title: "Reset federated session", category: "Identity & Access", uses: 184, success: 96, updated: "2 days ago" },
   { id: "KB-218", title: "Restore billing admin claims", category: "Billing", uses: 92, success: 93, updated: "5 days ago" },
@@ -356,8 +285,7 @@ export default function ResolveAIApp({
     if (demoMode) return;
 
     let active = true;
-    fetch("/api/tickets")
-      .then((response) => response.ok ? response.json() : Promise.reject())
+    apiRequest<{ tickets?: Ticket[] }>("/api/tickets")
       .then((data: { tickets?: Ticket[] }) => {
         if (!active || !data.tickets?.length) return;
         setTickets((current) => [
@@ -416,20 +344,16 @@ export default function ResolveAIApp({
         return;
       }
 
-      const response = await fetch("/api/ai/analyze", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(selected),
-      });
-      if (response.ok) {
-        const data = await response.json() as { analysis?: Partial<Ticket>; mode?: string };
-        if (data.analysis) {
-          setTickets((current) => current.map((ticket) =>
-            ticket.id === selected.id ? { ...ticket, ...data.analysis } : ticket
-          ));
-        }
-        setToast(data.mode === "openai" ? "Analysis refreshed with OpenAI" : "Analysis refreshed in demo mode");
+      const data = await apiRequest<{
+        analysis?: Partial<Ticket>;
+        mode?: string;
+      }>("/api/ai/analyze", "POST", selected);
+      if (data.analysis) {
+        setTickets((current) => current.map((ticket) =>
+          ticket.id === selected.id ? { ...ticket, ...data.analysis } : ticket
+        ));
       }
+      setToast(data.mode === "openai" ? "Analysis refreshed with OpenAI" : "Analysis refreshed in demo mode");
     } catch {
       setToast("Analysis refreshed from the local playbook");
     } finally {
@@ -441,11 +365,11 @@ export default function ResolveAIApp({
     setFeedback(choice);
     setToast(choice === "accepted" ? "Resolution accepted and logged" : "Feedback saved for review");
     if (demoMode) return;
-    fetch("/api/feedback", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ticketId: selected.id, rating: choice }),
-    }).catch(() => undefined);
+    void apiRequest(
+      "/api/feedback",
+      "POST",
+      { ticketId: selected.id, rating: choice },
+    ).catch(() => undefined);
   };
 
   const resolveTicket = () => {
@@ -455,11 +379,11 @@ export default function ResolveAIApp({
     setReviewOpen(false);
     setToast(`${selected.id} marked resolved`);
     if (demoMode) return;
-    fetch("/api/tickets", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ id: selected.id, status: "Resolved" }),
-    }).catch(() => undefined);
+    void apiRequest(
+      "/api/tickets",
+      "PATCH",
+      { id: selected.id, status: "Resolved" },
+    ).catch(() => undefined);
   };
 
   return (
@@ -832,11 +756,17 @@ function NewTicketModal({
         return;
       }
 
-      const analysisResponse = await fetch("/api/ai/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(fallback) });
-      const data = analysisResponse.ok ? await analysisResponse.json() as { analysis?: Partial<Ticket> } : {};
+      const data = await apiRequest<{ analysis?: Partial<Ticket> }>(
+        "/api/ai/analyze",
+        "POST",
+        fallback,
+      );
       const analyzed = { ...fallback, ...(data.analysis || {}) };
-      const saveResponse = await fetch("/api/tickets", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(analyzed) });
-      const saved = saveResponse.ok ? await saveResponse.json() as { ticket?: Ticket } : {};
+      const saved = await apiRequest<{ ticket?: Ticket }>(
+        "/api/tickets",
+        "POST",
+        analyzed,
+      );
       onCreated(saved.ticket || analyzed);
     } catch {
       onCreated(fallback);
