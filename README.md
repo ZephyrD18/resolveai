@@ -205,7 +205,3 @@ responsive navigation, and themes are interactive. The public demo stores
 ticket changes locally. Seed tickets, knowledge metrics, analytics, pagination,
 and notification controls are illustrative portfolio data.
 
-## License
-
-No open-source license is currently included. Add one before redistributing the
-project or accepting external contributions.
